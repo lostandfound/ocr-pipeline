@@ -1,10 +1,11 @@
 """OCR processing module using MLX vision language models."""
 
+import json
 import sys
 from pathlib import Path
 from typing import List, Tuple, Dict, Any
 
-from ocr_pipeline.utils import ensure_directory_exists
+from ocr_pipeline.utils import ensure_directory_exists, extract_page_number
 from ocr_pipeline.config import get_default_model, get_default_prompt
 
 # Default configuration constants
@@ -91,17 +92,6 @@ def process_image_with_mlx(
         ImportError: If mlx_vlm is not installed
         RuntimeError: If model processing fails
     """
-    try:
-        from mlx_vlm import load, generate
-        from mlx_vlm.prompt_utils import apply_chat_template
-        from mlx_vlm.utils import load_config
-        from PIL import Image
-    except ImportError as e:
-        raise ImportError(
-            "mlx-vlm and Pillow are required for MLX vision model usage. "
-            "Install them with: uv add mlx-vlm Pillow"
-        ) from e
-    
     image_path_obj = Path(image_path)
     if not image_path_obj.exists():
         raise FileNotFoundError(f"Image file not found: {image_path}")
@@ -192,3 +182,146 @@ def process_images_to_markdown(
         print(f"Completed page {i}/{total}", file=sys.stderr)
     
     return markdown_paths
+
+
+def create_page_json(
+    page_number: int,
+    markdown: str,
+    display_page_number: str = None,
+    is_spread: bool = False,
+    is_toc: bool = False,
+    is_index: bool = False,
+    is_appendix: bool = False,
+    is_cover: bool = False,
+    is_ad: bool = False,
+) -> dict:
+    """Create a page JSON object in ezrag format.
+    
+    Args:
+        page_number: Page number (1-indexed)
+        markdown: Extracted markdown content
+        display_page_number: Display page number (default: "" if None)
+        is_spread: Whether this is a spread page
+        is_toc: Whether this is table of contents
+        is_index: Whether this is index
+        is_appendix: Whether this is appendix
+        is_cover: Whether this is cover page
+        is_ad: Whether this is advertisement
+        
+    Returns:
+        Dictionary representing a page object
+    """
+    return {
+        "page": page_number,
+        "displayPageNumber": display_page_number if display_page_number is not None else "",
+        "isSpread": is_spread,
+        "isToc": is_toc,
+        "isIndex": is_index,
+        "isAppendix": is_appendix,
+        "isCover": is_cover,
+        "isAd": is_ad,
+        "markdown": markdown,
+    }
+
+
+def process_images_to_json(
+    image_paths: List[str],
+    output_dir: str,
+    model_name: str = DEFAULT_MODEL,
+    prompt: str = DEFAULT_PROMPT,
+) -> List[str]:
+    """Process multiple images to JSON files using MLX vision language model.
+    
+    Each image produces one JSON file with the page object structure.
+    
+    Args:
+        image_paths: List of image file paths
+        output_dir: Directory to save JSON files
+        model_name: MLX model name
+        prompt: Prompt for OCR extraction
+        
+    Returns:
+        List of generated JSON file paths
+        
+    Raises:
+        OSError: If file operations fail
+        RuntimeError: If model processing fails
+    """
+    output_dir_obj = Path(output_dir)
+    ensure_directory_exists(str(output_dir_obj))
+    
+    json_paths = []
+    total = len(image_paths)
+    for i, image_path in enumerate(image_paths, start=1):
+        # Process image with progress indication
+        print(f"Processing page {i}/{total}...", file=sys.stderr)
+        
+        markdown_content = process_image_with_mlx(
+            image_path, model_name=model_name, prompt=prompt
+        )
+        
+        # Create page JSON object
+        page_obj = create_page_json(
+            page_number=i,
+            markdown=markdown_content,
+        )
+        
+        # Save JSON file
+        json_filename = f"page_{i:03d}.json"
+        json_path = output_dir_obj / json_filename
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(page_obj, f, ensure_ascii=False, indent=2)
+        json_paths.append(str(json_path))
+        print(f"Completed page {i}/{total}", file=sys.stderr)
+    
+    return json_paths
+
+
+def process_image_to_json(
+    image_path: str,
+    output_path: str,
+    page_number: int = 1,
+    model_name: str = DEFAULT_MODEL,
+    prompt: str = DEFAULT_PROMPT,
+) -> str:
+    """Process a single image to JSON file.
+    
+    Args:
+        image_path: Path to image file
+        output_path: Path to output JSON file
+        page_number: Page number (default: 1)
+        model_name: MLX model name
+        prompt: Prompt for OCR extraction
+        
+    Returns:
+        Path to generated JSON file
+        
+    Raises:
+        FileNotFoundError: If image file doesn't exist
+        OSError: If file operations fail
+        RuntimeError: If model processing fails
+    """
+    markdown_content = process_image_with_mlx(
+        image_path, model_name=model_name, prompt=prompt
+    )
+    
+    # Extract page number from filename if possible
+    extracted_page = extract_page_number(image_path)
+    if extracted_page > 0:
+        page_number = extracted_page
+    
+    # Create page JSON object
+    page_obj = create_page_json(
+        page_number=page_number,
+        markdown=markdown_content,
+    )
+    
+    # Ensure output directory exists
+    output_path_obj = Path(output_path)
+    ensure_directory_exists(str(output_path_obj.parent))
+    
+    # Save JSON file
+    with open(output_path_obj, "w", encoding="utf-8") as f:
+        json.dump(page_obj, f, ensure_ascii=False, indent=2)
+    
+    return str(output_path_obj)

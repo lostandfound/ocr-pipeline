@@ -9,7 +9,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import letter
 from pathlib import Path
 
-from ocr_pipeline.cli import main, parse_args, cmd_convert, cmd_ocr, cmd_process
+from ocr_pipeline.cli import main, parse_args, cmd_convert, cmd_md, cmd_json, cmd_process
 
 
 def create_test_pdf(filepath: str, num_pages: int = 1) -> None:
@@ -73,36 +73,68 @@ class TestParseArgs:
         assert args.input_pdf == "input.pdf"
         assert args.output_dir == "custom_output"
 
-    def test_parse_args_ocr_subcommand(self):
-        """Given: ocrサブコマンド
+    def test_parse_args_md_subcommand(self):
+        """Given: mdサブコマンド
         When: parse_argsを呼び出す
         Then: 引数が正しく解析される
         """
         # Given
-        test_args = ["ocr", "image_dir"]
+        test_args = ["md", "image_dir"]
         
         # When
         args = parse_args(test_args)
         
         # Then
-        assert args.command == "ocr"
+        assert args.command == "md"
         assert args.input_path == "image_dir"
         assert args.pattern == "page_*.png"
         assert args.model == "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
 
-    def test_parse_args_ocr_with_pattern(self):
-        """Given: ocrサブコマンド + --pattern
+    def test_parse_args_md_with_pattern(self):
+        """Given: mdサブコマンド + --pattern
         When: parse_argsを呼び出す
         Then: 指定パターンが設定される
         """
         # Given
-        test_args = ["ocr", "image_dir", "--pattern", "*.jpg"]
+        test_args = ["md", "image_dir", "--pattern", "*.jpg"]
         
         # When
         args = parse_args(test_args)
         
         # Then
-        assert args.command == "ocr"
+        assert args.command == "md"
+        assert args.pattern == "*.jpg"
+
+    def test_parse_args_json_subcommand(self):
+        """Given: jsonサブコマンド
+        When: parse_argsを呼び出す
+        Then: 引数が正しく解析される
+        """
+        # Given
+        test_args = ["json", "image_dir"]
+        
+        # When
+        args = parse_args(test_args)
+        
+        # Then
+        assert args.command == "json"
+        assert args.input_path == "image_dir"
+        assert args.pattern == "page_*.png"
+        assert args.model == "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+
+    def test_parse_args_json_with_pattern(self):
+        """Given: jsonサブコマンド + --pattern
+        When: parse_argsを呼び出す
+        Then: 指定パターンが設定される
+        """
+        # Given
+        test_args = ["json", "image_dir", "--pattern", "*.jpg"]
+        
+        # When
+        args = parse_args(test_args)
+        
+        # Then
+        assert args.command == "json"
         assert args.pattern == "*.jpg"
 
     def test_parse_args_process_subcommand(self):
@@ -121,6 +153,37 @@ class TestParseArgs:
         assert args.input_pdf == "input.pdf"
         assert args.output_dir == "./output"
         assert args.model == "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+        assert args.format == "md"  # デフォルトはmd
+
+    def test_parse_args_process_with_format_md(self):
+        """Given: processサブコマンド + --format md
+        When: parse_argsを呼び出す
+        Then: formatがmdに設定される
+        """
+        # Given
+        test_args = ["process", "input.pdf", "--format", "md"]
+        
+        # When
+        args = parse_args(test_args)
+        
+        # Then
+        assert args.command == "process"
+        assert args.format == "md"
+
+    def test_parse_args_process_with_format_json(self):
+        """Given: processサブコマンド + --format json
+        When: parse_argsを呼び出す
+        Then: formatがjsonに設定される
+        """
+        # Given
+        test_args = ["process", "input.pdf", "--format", "json"]
+        
+        # When
+        args = parse_args(test_args)
+        
+        # Then
+        assert args.command == "process"
+        assert args.format == "json"
 
     def test_parse_args_backward_compatibility(self):
         """Given: サブコマンドなし（後方互換性）
@@ -180,12 +243,12 @@ class TestCmdConvert:
         assert exc_info.value.code == 1
 
 
-class TestCmdOcr:
-    """Tests for cmd_ocr function."""
+class TestCmdMd:
+    """Tests for cmd_md function."""
 
-    def test_cmd_ocr_directory_success(self, tmp_path):
+    def test_cmd_md_directory_success(self, tmp_path):
         """Given: 有効な画像ディレクトリ
-        When: cmd_ocrを実行
+        When: cmd_mdを実行
         Then: マークダウンファイルが生成される
         """
         # Given
@@ -203,7 +266,7 @@ class TestCmdOcr:
         args.output_dir = "./output"
         args.model = "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
         
-        # Mock Ollama API
+        # Mock MLX API
         with patch('ocr_pipeline.cli.process_images_to_markdown') as mock_process:
             mock_process.return_value = [
                 str(tmp_path / "markdown" / "page_001.md"),
@@ -211,13 +274,13 @@ class TestCmdOcr:
             ]
             
             # When
-            cmd_ocr(args)
+            cmd_md(args)
             
             # Then
             mock_process.assert_called_once()
             assert len(mock_process.call_args[0][0]) == 2
 
-    def test_cmd_ocr_single_file_success(self, tmp_path):
+    def test_cmd_md_single_file_success(self, tmp_path):
         """Given: 有効な単一画像ファイル
         When: cmd_ocrを実行
         Then: マークダウンファイルが生成される
@@ -238,7 +301,7 @@ class TestCmdOcr:
             mock_process.return_value = "# Test Markdown\n\nContent from image."
             
             # When
-            cmd_ocr(args)
+            cmd_md(args)
             
             # Then
             mock_process.assert_called_once_with(
@@ -251,9 +314,9 @@ class TestCmdOcr:
             with open(markdown_file, "r", encoding="utf-8") as f:
                 assert f.read() == "# Test Markdown\n\nContent from image."
 
-    def test_cmd_ocr_nonexistent_directory(self):
+    def test_cmd_md_nonexistent_directory(self):
         """Given: 存在しない画像ディレクトリ
-        When: cmd_ocrを実行
+        When: cmd_mdを実行
         Then: FileNotFoundErrorが発生し、終了コード1で終了
         """
         # Given
@@ -266,12 +329,12 @@ class TestCmdOcr:
         
         # When/Then
         with pytest.raises(SystemExit) as exc_info:
-            cmd_ocr(args)
+            cmd_md(args)
         assert exc_info.value.code == 1
 
-    def test_cmd_ocr_nonexistent_file(self):
+    def test_cmd_md_nonexistent_file(self):
         """Given: 存在しない画像ファイル
-        When: cmd_ocrを実行
+        When: cmd_mdを実行
         Then: FileNotFoundErrorが発生し、終了コード1で終了
         """
         # Given
@@ -284,12 +347,12 @@ class TestCmdOcr:
         
         # When/Then
         with pytest.raises(SystemExit) as exc_info:
-            cmd_ocr(args)
+            cmd_md(args)
         assert exc_info.value.code == 1
 
-    def test_cmd_ocr_no_images_found(self, tmp_path):
+    def test_cmd_md_no_images_found(self, tmp_path):
         """Given: 画像ファイルが存在しないディレクトリ
-        When: cmd_ocrを実行
+        When: cmd_mdを実行
         Then: ValueErrorが発生し、終了コード1で終了
         """
         # Given
@@ -305,12 +368,12 @@ class TestCmdOcr:
         
         # When/Then
         with pytest.raises(SystemExit) as exc_info:
-            cmd_ocr(args)
+            cmd_md(args)
         assert exc_info.value.code == 1
 
-    def test_cmd_ocr_single_file_with_custom_output(self, tmp_path):
+    def test_cmd_md_single_file_with_custom_output(self, tmp_path):
         """Given: 単一画像ファイルとカスタム出力パス
-        When: cmd_ocrを実行
+        When: cmd_mdを実行
         Then: 指定されたパスにマークダウンファイルが生成される
         """
         # Given
@@ -330,7 +393,7 @@ class TestCmdOcr:
             mock_process.return_value = "# Custom Output\n\nContent."
             
             # When
-            cmd_ocr(args)
+            cmd_md(args)
             
             # Then
             assert output_file.exists()
@@ -338,11 +401,75 @@ class TestCmdOcr:
                 assert f.read() == "# Custom Output\n\nContent."
 
 
+class TestCmdJson:
+    """Tests for cmd_json function."""
+
+    def test_cmd_json_directory_success(self, tmp_path):
+        """Given: 有効な画像ディレクトリ
+        When: cmd_jsonを実行
+        Then: JSONファイルが生成される
+        """
+        # Given
+        image_dir = tmp_path / "images"
+        image_dir.mkdir()
+        
+        # Create test images
+        create_test_image(str(image_dir / "page_001.png"))
+        create_test_image(str(image_dir / "page_002.png"))
+        
+        args = MagicMock()
+        args.input_path = str(image_dir)
+        args.pattern = "page_*.png"
+        args.output = None
+        args.output_dir = "./output"
+        args.model = "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+        
+        # Mock MLX API
+        with patch('ocr_pipeline.cli.process_images_to_json') as mock_process:
+            mock_process.return_value = [
+                str(tmp_path / "json" / "page_001.json"),
+                str(tmp_path / "json" / "page_002.json")
+            ]
+            
+            # When
+            cmd_json(args)
+            
+            # Then
+            mock_process.assert_called_once()
+            assert len(mock_process.call_args[0][0]) == 2
+
+    def test_cmd_json_single_file_success(self, tmp_path):
+        """Given: 有効な単一画像ファイル
+        When: cmd_jsonを実行
+        Then: JSONファイルが生成される
+        """
+        # Given
+        image_file = tmp_path / "test_image.png"
+        create_test_image(str(image_file))
+        
+        args = MagicMock()
+        args.input_path = str(image_file)
+        args.pattern = "page_*.png"
+        args.output = None
+        args.output_dir = "./output"
+        args.model = "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+        
+        # Mock MLX API
+        with patch('ocr_pipeline.cli.process_image_to_json') as mock_process:
+            mock_process.return_value = str(tmp_path / "test_image.json")
+            
+            # When
+            cmd_json(args)
+            
+            # Then
+            mock_process.assert_called_once()
+
+
 class TestCmdProcess:
     """Tests for cmd_process function."""
 
-    def test_cmd_process_success(self, tmp_path):
-        """Given: 有効なPDFファイル
+    def test_cmd_process_success_default_format(self, tmp_path):
+        """Given: 有効なPDFファイル（デフォルトformat=md）
         When: cmd_processを実行
         Then: 画像とマークダウンが生成される
         """
@@ -355,11 +482,44 @@ class TestCmdProcess:
         args.input_pdf = str(pdf_file)
         args.output_dir = str(output_dir)
         args.model = "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+        args.format = "md"
         
         # Mock OCR processing
         with patch('ocr_pipeline.cli.process_images_to_markdown') as mock_process:
             mock_process.return_value = [
                 str(output_dir / pdf_file.stem / "markdown" / "page_001.md")
+            ]
+            
+            # When
+            cmd_process(args)
+            
+            # Then
+            images_dir = output_dir / pdf_file.stem / "images"
+            assert images_dir.exists()
+            image_files = list(images_dir.glob("page_*.png"))
+            assert len(image_files) == 1
+            mock_process.assert_called_once()
+
+    def test_cmd_process_with_format_json(self, tmp_path):
+        """Given: 有効なPDFファイル + --format json
+        When: cmd_processを実行
+        Then: 画像とJSONが生成される
+        """
+        # Given
+        pdf_file = tmp_path / "test.pdf"
+        create_test_pdf(str(pdf_file), num_pages=1)
+        output_dir = tmp_path / "output"
+        
+        args = MagicMock()
+        args.input_pdf = str(pdf_file)
+        args.output_dir = str(output_dir)
+        args.model = "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+        args.format = "json"
+        
+        # Mock OCR processing
+        with patch('ocr_pipeline.cli.process_images_to_json') as mock_process:
+            mock_process.return_value = [
+                str(output_dir / pdf_file.stem / "json" / "page_001.json")
             ]
             
             # When
@@ -381,7 +541,8 @@ class TestCmdProcess:
         args = MagicMock()
         args.input_pdf = "nonexistent.pdf"
         args.output_dir = "./output"
-        args.ollama_url = "http://localhost:11434"
+        args.model = "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+        args.format = "md"
         
         # When/Then
         with pytest.raises(SystemExit) as exc_info:

@@ -7,10 +7,12 @@ from pathlib import Path
 from ocr_pipeline.pdf_converter import convert_pdf_to_images
 from ocr_pipeline.ocr_processor import (
     process_images_to_markdown,
+    process_images_to_json,
     process_image_with_mlx,
+    process_image_to_json,
 )
 from ocr_pipeline.metadata import extract_metadata, save_metadata_to_yaml
-from ocr_pipeline.utils import copy_file, ensure_directory_exists, find_image_files
+from ocr_pipeline.utils import copy_file, ensure_directory_exists, find_image_files, extract_page_number
 from ocr_pipeline.config import get_default_model
 
 
@@ -30,7 +32,7 @@ def parse_args(args=None):
         args = list(args)
     
     # Check if first arg is a subcommand
-    if args and not args[0].startswith('-') and args[0] not in ['convert', 'ocr', 'process']:
+    if args and not args[0].startswith('-') and args[0] not in ['convert', 'md', 'json', 'process']:
         # Insert 'process' as subcommand for backward compatibility
         args = ['process'] + args
     
@@ -71,27 +73,47 @@ def parse_args(args=None):
         help="Path to input PDF file"
     )
     
-    # OCR subcommand: images → markdown
-    ocr_parser = subparsers.add_parser(
-        "ocr",
+    # MD subcommand: images → markdown
+    md_parser = subparsers.add_parser(
+        "md",
         help="Convert images to markdown using OCR (supports directory or single file)",
         parents=[parent_parser]
     )
-    ocr_parser.add_argument(
+    md_parser.add_argument(
         "input_path",
         help="Path to directory containing images or path to a single image file"
     )
-    ocr_parser.add_argument(
+    md_parser.add_argument(
         "--pattern",
         default="page_*.png",
         help="Pattern to match image files when input is a directory (default: page_*.png)"
     )
-    ocr_parser.add_argument(
+    md_parser.add_argument(
         "--output",
         help="Output file path (for single image) or output directory (for directory). Default: same directory as input"
     )
     
-    # Process subcommand: PDF → images → markdown (full pipeline)
+    # JSON subcommand: images → json
+    json_parser = subparsers.add_parser(
+        "json",
+        help="Convert images to JSON using OCR (supports directory or single file)",
+        parents=[parent_parser]
+    )
+    json_parser.add_argument(
+        "input_path",
+        help="Path to directory containing images or path to a single image file"
+    )
+    json_parser.add_argument(
+        "--pattern",
+        default="page_*.png",
+        help="Pattern to match image files when input is a directory (default: page_*.png)"
+    )
+    json_parser.add_argument(
+        "--output",
+        help="Output file path (for single image) or output directory (for directory). Default: same directory as input"
+    )
+    
+    # Process subcommand: PDF → images → markdown/json (full pipeline)
     process_parser = subparsers.add_parser(
         "process",
         help="Full pipeline: convert PDF to images and extract text (default)",
@@ -100,6 +122,12 @@ def parse_args(args=None):
     process_parser.add_argument(
         "input_pdf",
         help="Path to input PDF file"
+    )
+    process_parser.add_argument(
+        "--format",
+        choices=["md", "json"],
+        default="md",
+        help="Output format: 'md' (default) or 'json' (ezrag page format)"
     )
     
     # Parse arguments
@@ -230,36 +258,64 @@ def cmd_convert(args):
         sys.exit(1)
 
 
-def _determine_output_path(input_path: Path, output_arg: str = None) -> Path:
+def _get_format_extension(output_format: str) -> str:
+    """Get file extension for output format.
+    
+    Args:
+        output_format: Output format ('md' or 'json')
+        
+    Returns:
+        File extension ('.md' or '.json')
+    """
+    return ".json" if output_format == "json" else ".md"
+
+
+def _get_format_directory_name(output_format: str) -> str:
+    """Get directory name for output format.
+    
+    Args:
+        output_format: Output format ('md' or 'json')
+        
+    Returns:
+        Directory name ('markdown' or 'json')
+    """
+    return "json" if output_format == "json" else "markdown"
+
+
+def _determine_output_path(input_path: Path, output_arg: str = None, output_format: str = "md") -> Path:
     """Determine output file path for single image processing.
     
     Args:
         input_path: Path to input image file
         output_arg: Optional output path from command line
+        output_format: Output format ('md' or 'json')
         
     Returns:
-        Path to output markdown file
+        Path to output file
     """
+    extension = _get_format_extension(output_format)
+    
     if output_arg:
         output_path = Path(output_arg)
         # If output is a directory, create filename based on input
         if output_path.is_dir() or (not output_path.exists() and not output_path.suffix):
             ensure_directory_exists(str(output_path))
-            output_path = output_path / f"{input_path.stem}.md"
+            output_path = output_path / f"{input_path.stem}{extension}"
     else:
-        # Default: same directory as input, with .md extension
-        output_path = input_path.parent / f"{input_path.stem}.md"
+        # Default: same directory as input, with appropriate extension
+        output_path = input_path.parent / f"{input_path.stem}{extension}"
     
     return output_path
 
 
-def _determine_output_dir(input_dir: Path, output_arg: str = None, output_dir_arg: str = "./output") -> Path:
+def _determine_output_dir(input_dir: Path, output_arg: str = None, output_dir_arg: str = "./output", output_format: str = "md") -> Path:
     """Determine output directory for directory processing.
     
     Args:
         input_dir: Path to input directory
         output_arg: Optional output path from command line
         output_dir_arg: Optional output directory from command line
+        output_format: Output format ('markdown' or 'json')
         
     Returns:
         Path to output directory
@@ -267,8 +323,9 @@ def _determine_output_dir(input_dir: Path, output_arg: str = None, output_dir_ar
     if output_arg:
         output_dir = Path(output_arg)
     elif output_dir_arg == "./output":
-        # Use default: parent/markdown
-        output_dir = input_dir.parent / "markdown"
+        # Use default: parent/{format}
+        format_dir = _get_format_directory_name(output_format)
+        output_dir = input_dir.parent / format_dir
     else:
         # Use specified output directory
         output_dir = Path(output_dir_arg)
@@ -276,13 +333,14 @@ def _determine_output_dir(input_dir: Path, output_arg: str = None, output_dir_ar
     return output_dir
 
 
-def _process_single_image(input_path: Path, output_path: Path, model_name: str) -> None:
-    """Process a single image file to markdown.
+def _process_single_image(input_path: Path, output_path: Path, model_name: str, output_format: str = "md") -> None:
+    """Process a single image file to markdown or JSON.
     
     Args:
         input_path: Path to input image
-        output_path: Path to output markdown file
+        output_path: Path to output file
         model_name: MLX model name
+        output_format: Output format ('md' or 'json')
         
     Raises:
         FileNotFoundError: If image file doesn't exist
@@ -298,20 +356,34 @@ def _process_single_image(input_path: Path, output_path: Path, model_name: str) 
         model_name=model_name
     )
     
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(markdown_content)
-    
-    print(f"Processing complete. Markdown file saved to: {output_path}")
+    if output_format == "json":
+        # Extract page number from filename if possible
+        page_number = extract_page_number(str(input_path))
+        if page_number == 0:
+            page_number = 1
+        
+        json_path = process_image_to_json(
+            str(input_path),
+            str(output_path),
+            page_number=page_number,
+            model_name=model_name
+        )
+        print(f"Processing complete. JSON file saved to: {json_path}")
+    else:
+        with open(output_path, "w", encoding="utf-8") as f:
+            f.write(markdown_content)
+        print(f"Processing complete. Markdown file saved to: {output_path}")
 
 
-def _process_image_directory(input_dir: Path, output_dir: Path, pattern: str, model_name: str) -> None:
-    """Process directory of images to markdown.
+def _process_image_directory(input_dir: Path, output_dir: Path, pattern: str, model_name: str, output_format: str = "md") -> None:
+    """Process directory of images to markdown or JSON.
     
     Args:
         input_dir: Directory containing images
-        output_dir: Output directory for markdown files
+        output_dir: Output directory for files
         pattern: Pattern to match image files
         model_name: MLX model name
+        output_format: Output format ('md' or 'json')
         
     Raises:
         FileNotFoundError: If directory doesn't exist
@@ -323,17 +395,20 @@ def _process_image_directory(input_dir: Path, output_dir: Path, pattern: str, mo
     print(f"Found {len(image_paths)} image files.")
     
     ensure_directory_exists(str(output_dir))
-    process_images_to_markdown(image_paths, str(output_dir), model_name=model_name)
-    print(f"Processing complete. Markdown files saved to: {output_dir}")
+    if output_format == "json":
+        process_images_to_json(image_paths, str(output_dir), model_name=model_name)
+        print(f"Processing complete. JSON files saved to: {output_dir}")
+    else:
+        process_images_to_markdown(image_paths, str(output_dir), model_name=model_name)
+        print(f"Processing complete. Markdown files saved to: {output_dir}")
 
 
-def cmd_ocr(args):
-    """Execute OCR subcommand: images → markdown only.
-    
-    Supports both directory (multiple images) and single image file.
+def _process_images(args, output_format: str) -> None:
+    """共通の画像処理ロジック（md/jsonサブコマンド用）
     
     Args:
         args: Parsed arguments
+        output_format: Output format ('md' or 'json')
     """
     try:
         input_path = Path(args.input_path)
@@ -342,11 +417,11 @@ def cmd_ocr(args):
             raise FileNotFoundError(f"Input path not found: {args.input_path}")
         
         if input_path.is_file():
-            output_path = _determine_output_path(input_path, args.output)
-            _process_single_image(input_path, output_path, args.model)
+            output_path = _determine_output_path(input_path, args.output, output_format=output_format)
+            _process_single_image(input_path, output_path, args.model, output_format=output_format)
         elif input_path.is_dir():
-            output_dir = _determine_output_dir(input_path, args.output, args.output_dir)
-            _process_image_directory(input_path, output_dir, args.pattern, args.model)
+            output_dir = _determine_output_dir(input_path, args.output, args.output_dir, output_format=output_format)
+            _process_image_directory(input_path, output_dir, args.pattern, args.model, output_format=output_format)
         else:
             raise ValueError(f"Input path is neither a file nor a directory: {args.input_path}")
             
@@ -358,8 +433,30 @@ def cmd_ocr(args):
         sys.exit(1)
 
 
+def cmd_md(args):
+    """Execute md subcommand: images → markdown only.
+    
+    Supports both directory (multiple images) and single image file.
+    
+    Args:
+        args: Parsed arguments
+    """
+    _process_images(args, output_format="md")
+
+
+def cmd_json(args):
+    """Execute json subcommand: images → json only.
+    
+    Supports both directory (multiple images) and single image file.
+    
+    Args:
+        args: Parsed arguments
+    """
+    _process_images(args, output_format="json")
+
+
 def cmd_process(args):
-    """Execute process subcommand: PDF → images → markdown (full pipeline).
+    """Execute process subcommand: PDF → images → markdown/json (full pipeline).
     
     Args:
         args: Parsed arguments
@@ -378,13 +475,23 @@ def cmd_process(args):
         image_paths = convert_pdf_to_images(str(input_pdf_path), str(paths["images_dir"]))
         print(f"Converted {len(image_paths)} pages to images.")
         
-        # Process images to Markdown
-        process_images_to_markdown(
-            image_paths,
-            str(paths["markdown_dir"]),
-            model_name=args.model
-        )
-        print(f"Processing complete. Output saved to: {paths['base_dir']}")
+        # Process images based on format
+        if args.format == "json":
+            json_dir = paths["base_dir"] / "json"
+            ensure_directory_exists(str(json_dir))
+            process_images_to_json(
+                image_paths,
+                str(json_dir),
+                model_name=args.model
+            )
+            print(f"Processing complete. Output saved to: {paths['base_dir']}")
+        else:
+            process_images_to_markdown(
+                image_paths,
+                str(paths["markdown_dir"]),
+                model_name=args.model
+            )
+            print(f"Processing complete. Output saved to: {paths['base_dir']}")
     except FileNotFoundError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -400,11 +507,13 @@ def main():
     # Route to appropriate command handler
     if args.command == "convert":
         cmd_convert(args)
-    elif args.command == "ocr":
-        cmd_ocr(args)
+    elif args.command == "md":
+        cmd_md(args)
+    elif args.command == "json":
+        cmd_json(args)
     elif args.command == "process":
         cmd_process(args)
     else:
         # This should not happen due to parse_args handling, but just in case
-        print("Error: Unknown command. Use 'convert', 'ocr', or 'process'.", file=sys.stderr)
+        print("Error: Unknown command. Use 'convert', 'md', 'json', or 'process'.", file=sys.stderr)
         sys.exit(1)
