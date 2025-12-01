@@ -1,0 +1,2 @@
+"""Tests for ocr-pipeline."""
+
