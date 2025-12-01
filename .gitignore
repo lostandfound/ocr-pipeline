@@ -57,6 +57,12 @@ output/
 *.md
 !README.md
 
+# Test fixtures (allow test PDFs to be ignored)
+tests/fixtures/*.pdf
+tests/fixtures/*.png
+tests/fixtures/*.jpg
+tests/fixtures/*.jpeg
+
 # Logs
 *.log
 

@@ -1,11 +1,11 @@
 # OCR Pipeline
 
-PDFを連番画像に変換し、Ollamaのqwen3-vl-8bモデルを使用してOCR処理を行い、Markdown形式でテキストを抽出するPython CLIツールです。
+PDFを連番画像に変換し、MLXモデル（`lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit`）を使用してOCR処理を行い、Markdown形式でテキストを抽出するPython CLIツールです。
 
 ## 機能
 
 - PDFの各ページをPNG画像に変換（連番ファイル名: `page_001.png`, `page_002.png`, ...）
-- Ollama APIを使用したOCR処理（qwen3-vl-8bモデル、カスタマイズ可能）
+- MLXモデルを使用したOCR処理（Apple Silicon最適化）
 - PDF書誌情報の抽出とYAML形式での保存
 - 構造化された出力（PDF単位で整理）
 - TDD（Test-Driven Development）で実装された高品質なコード
@@ -35,7 +35,7 @@ output/
 - Python 3.11以上
 - [uv](https://github.com/astral-sh/uv) - Pythonパッケージマネージャー
 - [poppler](https://poppler.freedesktop.org/) - PDF処理ライブラリ
-- [Ollama](https://ollama.ai/) - qwen3-vl-8bモデルがインストールされていること
+- **Apple Silicon (M1/M2/M3) Mac** - MLXはApple Silicon専用です
 
 ### popplerのインストール
 
@@ -52,13 +52,47 @@ sudo apt-get install poppler-utils
 **Windows:**
 [poppler for Windows](https://github.com/oschwartz10612/poppler-windows/releases/)からダウンロードしてインストール
 
-### Ollamaのセットアップ
+### MLXモデルのセットアップ
 
-```bash
-# Ollamaのインストール（https://ollama.ai/）
-# qwen3-vl-8bモデルのインストール
-ollama pull qwen3-vl-8b
-```
+MLXモデルは初回実行時に自動的にダウンロードされます。
+
+- デフォルトモデル: `lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit`
+- モデルは`~/.cache/huggingface/hub/`に保存されます
+- 初回実行時はモデルのダウンロードに時間がかかる場合があります
+
+### 設定ファイルと環境変数
+
+モデル名をハードコーディングせずに設定する方法が3つあります（優先順位順）：
+
+1. **コマンドライン引数**（最優先）
+   ```bash
+   uv run ocr-pipeline ocr image.png --model "your-model-name"
+   ```
+
+2. **環境変数**
+   ```bash
+   export OCR_PIPELINE_MODEL="your-model-name"
+   export OCR_PIPELINE_PROMPT="Custom prompt text"
+   uv run ocr-pipeline ocr image.png
+   ```
+
+3. **設定ファイル**
+   
+   以下のいずれかの場所に`ocr-pipeline.yaml`を作成：
+   - `~/.config/ocr-pipeline/config.yaml`（ユーザー全体）
+   - `./ocr-pipeline.yaml`（プロジェクト全体）
+   - `./.ocr-pipeline.yaml`（プロジェクト全体、隠しファイル）
+   
+   設定ファイルの例：
+   ```yaml
+   model: "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit"
+   prompt: "Extract text from this image and return it as Markdown format."
+   ```
+   
+   サンプルファイルは`ocr-pipeline.yaml.example`を参照してください。
+
+4. **デフォルト値**（フォールバック）
+   - 上記のいずれも設定されていない場合、ハードコーディングされたデフォルト値が使用されます
 
 ## インストール
 
@@ -73,23 +107,111 @@ uv sync --dev
 
 ## 使用方法
 
-### 基本的な使用方法
+このツールはサブコマンド形式で、画像化とマークダウン化を独立して実行できます。
+
+### サブコマンド
+
+#### 1. `convert` - PDFを画像に変換（画像化のみ）
 
 ```bash
-uv run ocr-pipeline input.pdf
+# 基本的な使用方法
+uv run ocr-pipeline convert input.pdf
+
+# カスタム出力ディレクトリを指定
+uv run ocr-pipeline convert input.pdf --output-dir /path/to/output
 ```
 
-### オプション
+このコマンドは以下を実行します：
+- PDFファイルのコピー
+- メタデータの抽出とYAML保存
+- PDFの各ページをPNG画像に変換
 
-- `--output-dir`: 出力ディレクトリを指定（デフォルト: `./output`）
-- `--ollama-url`: Ollama API URLを指定（デフォルト: `http://localhost:11434`）
+#### 2. `ocr` - 画像をマークダウンに変換（マークダウン化のみ）
+
+このコマンドは画像ディレクトリまたは単一画像ファイルの両方をサポートします。
+
+**画像ディレクトリの場合：**
 
 ```bash
-# カスタム出力ディレクトリを指定
-uv run ocr-pipeline input.pdf --output-dir /path/to/output
+# 基本的な使用方法（画像ディレクトリを指定）
+uv run ocr-pipeline ocr /path/to/images
 
-# カスタムOllama URLを指定
-uv run ocr-pipeline input.pdf --ollama-url http://localhost:8080
+# カスタムパターンで画像を検出
+uv run ocr-pipeline ocr /path/to/images --pattern "*.jpg"
+
+# カスタム出力ディレクトリを指定
+uv run ocr-pipeline ocr /path/to/images --output /path/to/markdown
+```
+
+**単一画像ファイルの場合：**
+
+```bash
+# 基本的な使用方法（単一画像ファイルを指定）
+uv run ocr-pipeline ocr /path/to/image.png
+
+# カスタム出力ファイルパスを指定
+uv run ocr-pipeline ocr /path/to/image.png --output /path/to/output.md
+
+# カスタム出力ディレクトリを指定（ファイル名は自動生成）
+uv run ocr-pipeline ocr /path/to/image.png --output /path/to/output_dir
+
+# カスタムMLXモデルを使用
+uv run ocr-pipeline ocr /path/to/image.png --model "your-model-name"
+```
+
+このコマンドは以下を実行します：
+- **ディレクトリ指定時**: 指定されたディレクトリから画像ファイルを自動検出（デフォルト: `page_*.png`）、各画像をOCR処理してMarkdownファイルを生成
+- **単一ファイル指定時**: 指定された画像ファイルをOCR処理してMarkdownファイルを生成（デフォルト: 画像ファイルと同じディレクトリに`<画像ファイル名>.md`として保存）
+
+#### 3. `process` - 完全なパイプライン（画像化 + マークダウン化）
+
+```bash
+# 基本的な使用方法（後方互換性のため、サブコマンドなしでも動作）
+uv run ocr-pipeline input.pdf
+
+# または明示的にprocessサブコマンドを指定
+uv run ocr-pipeline process input.pdf
+
+# カスタム出力ディレクトリとモデルを指定
+uv run ocr-pipeline process input.pdf --output-dir /path/to/output --model "your-model-name"
+```
+
+このコマンドは以下を実行します：
+- `convert`コマンドのすべての処理
+- `ocr`コマンドのすべての処理
+
+### 共通オプション
+
+すべてのサブコマンドで使用可能：
+
+- `--output-dir`: 出力ディレクトリを指定（デフォルト: `./output`）
+- `--model`: MLXモデル名を指定（デフォルト: `lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit`）
+
+### OCRサブコマンド専用オプション
+
+- `--pattern`: 画像ファイルの検出パターン（ディレクトリ指定時のみ、デフォルト: `page_*.png`）
+- `--output`: 出力ファイルパス（単一画像時）または出力ディレクトリ（ディレクトリ指定時）。デフォルト: 入力と同じディレクトリ
+
+### 使用例
+
+```bash
+# 例1: PDFを画像に変換するだけ
+uv run ocr-pipeline convert document.pdf
+
+# 例2: 既存の画像ディレクトリからマークダウンを生成
+uv run ocr-pipeline ocr output/document/images
+
+# 例2b: 単一画像ファイルからマークダウンを生成
+uv run ocr-pipeline ocr image.png
+
+# 例2c: カスタムMLXモデルを使用
+uv run ocr-pipeline ocr image.png --model "mlx-community/Qwen2.5-VL-2B-Instruct"
+
+# 例3: 完全なパイプライン（画像化 + OCR）
+uv run ocr-pipeline process document.pdf
+
+# 例4: 後方互換性（サブコマンドなしでも動作）
+uv run ocr-pipeline document.pdf
 ```
 
 ## 開発
@@ -122,7 +244,7 @@ ocr-pipeline/
 │       ├── __init__.py
 │       ├── cli.py              # CLIエントリーポイント
 │       ├── pdf_converter.py    # PDF→画像変換
-│       ├── ocr_processor.py    # OCR処理（Ollama API）
+│       ├── ocr_processor.py    # OCR処理（MLXモデル）
 │       ├── metadata.py         # メタデータ抽出・YAML生成
 │       └── utils.py            # ユーティリティ関数
 ├── tests/
@@ -143,7 +265,10 @@ ocr-pipeline/
 - `pypdf>=6.4.0` - PDFメタデータ抽出
 - `pyyaml>=6.0` - YAMLファイルの生成
 - `reportlab>=4.4.5` - テスト用PDF生成
-- `requests>=2.31.0` - Ollama API呼び出し
+- `mlx>=0.19.0` - MLXコアライブラリ（Apple Silicon最適化）
+- `mlx-lm>=0.19.0` - MLX言語モデルライブラリ
+- `Pillow>=10.0.0` - 画像処理
+- `numpy>=1.24.0` - 数値計算
 
 ### 開発依存関係
 
@@ -158,10 +283,11 @@ ocr-pipeline/
 - **コード品質**: DRY原則、SOLID原則に準拠
 - **Pathオブジェクト**: モダンな`pathlib.Path`を使用
 - **設定の外部化**: デフォルト値が定数として定義され、カスタマイズ可能
+- **Apple Silicon最適化**: MLXを使用してApple Silicon Macで高速に動作
 
 ## テスト
 
-現在、16個のテストがすべてパスしています：
+現在、すべてのテストがパスしています：
 
 ```bash
 # すべてのテストを実行
@@ -188,17 +314,28 @@ brew install poppler
 sudo apt-get install poppler-utils
 ```
 
-### Ollama接続エラー
+### MLXモデルのエラー
 
-Ollamaが起動しているか、qwen3-vl-8bモデルがインストールされているか確認してください：
+**モデルのダウンロードに失敗する場合:**
 
-```bash
-# Ollamaの起動確認
-ollama list
+- インターネット接続を確認してください
+- 初回実行時はモデルが自動ダウンロードされます（数GBのサイズになる場合があります）
+- モデルは`~/.cache/huggingface/hub/`に保存されます
 
-# モデルのインストール
-ollama pull qwen3-vl-8b
-```
+**Apple Silicon以外のマシンで実行しようとした場合:**
+
+MLXはApple Silicon (M1/M2/M3) Mac専用です。Intel MacやLinux/Windowsでは動作しません。
+
+**モデルが見つからないエラー:**
+
+指定したモデル名が正しいか確認してください。利用可能なMLXモデルは[Hugging Face](https://huggingface.co/models?library=mlx)で確認できます。
+
+### メモリ不足エラー
+
+大きな画像を処理する際にメモリ不足が発生する場合：
+
+- 画像のサイズを縮小してから処理してください
+- より小さなモデル（例: `mlx-community/Qwen2.5-VL-2B-Instruct`）を使用してください
 
 ## ライセンス
 
@@ -207,4 +344,3 @@ ollama pull qwen3-vl-8b
 ## 貢献
 
 [貢献方法を記載]
-
